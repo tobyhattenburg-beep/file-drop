@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>File Drop — send a file device-to-device, no upload</title>
+<meta name="description" content="Free device-to-device file transfer over WebRTC. No server touches your file — swap two short codes between devices and the file streams directly. Works on the same network or across the internet.">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="./icon-180.png">
+<meta name="theme-color" content="#1d4ed8">
+<style>
+  :root { --accent: #60a5fa; --accent-dk: #1d4ed8; --bg: #0b1220; --card: #131c2e; --line: #23304a; --ink: #e7edf7; --muted: #8fa1bd; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  .wrap { max-width: 560px; margin: 0 auto; padding: 20px 16px 40px; }
+  header h1 { font-size: 24px; margin: 0; letter-spacing: -0.02em; }
+  header small { color: var(--muted); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin-top: 14px; }
+  .tabs { display: flex; gap: 8px; }
+  .tabs button { flex: 1; padding: 11px; border-radius: 10px; border: 1px solid var(--line); background: #18233a; color: var(--ink); font-weight: 700; cursor: pointer; font-size: 14.5px; }
+  .tabs button.on { background: var(--accent-dk); border-color: var(--accent-dk); color: #fff; }
+  .step { margin-top: 12px; }
+  .step h4 { margin: 0 0 6px; font-size: 13.5px; color: var(--accent); }
+  textarea { width: 100%; min-height: 64px; background: #0e1626; color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 8px; font-size: 11px; font-family: ui-monospace, Consolas, monospace; resize: vertical; word-break: break-all; }
+  .row { display: flex; gap: 8px; margin-top: 8px; }
+  button.btn { flex: 1; padding: 10px; border-radius: 10px; border: 1px solid var(--line); background: #18233a; color: var(--ink); font-weight: 600; cursor: pointer; font-size: 13.5px; }
+  button.btn.primary { background: var(--accent-dk); border-color: var(--accent-dk); color: #fff; }
+  .drop { border: 2px dashed var(--line); border-radius: 12px; padding: 18px 12px; text-align: center; color: var(--muted); cursor: pointer; font-size: 14px; margin-top: 8px; }
+  .drop.loaded { border-color: var(--accent-dk); color: var(--ink); }
+  .bar { height: 10px; background: #0e1626; border-radius: 999px; overflow: hidden; margin-top: 10px; }
+  .bar > div { height: 100%; background: linear-gradient(90deg, var(--accent-dk), var(--accent)); width: 0; transition: width 0.2s; }
+  .status { font-size: 13px; color: var(--muted); margin-top: 8px; min-height: 18px; }
+  .privacy { font-size: 12px; color: var(--muted); margin-top: 10px; }
+  .ad-slot { display: none; margin-top: 14px; }
+  footer { margin-top: 26px; text-align: center; font-size: 12.5px; color: var(--muted); line-height: 2; }
+  footer a { color: var(--accent); text-decoration: none; font-weight: 600; margin: 0 6px; white-space: nowrap; }
+  .disclosure { font-size: 11.5px; opacity: 0.8; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>📦 File Drop</h1>
+    <small>Send a file straight from one device to another — no upload, no account. Swap two codes (text/chat/email), then the file streams directly over WebRTC.</small>
+  </header>
+
+  <div class="card">
+    <div class="tabs">
+      <button id="tabSend" class="on">📤 Send</button>
+      <button id="tabRecv">📥 Receive</button>
+    </div>
+
+    <div id="sendPane">
+      <div class="drop" id="drop">📂 Tap to choose the file to send</div>
+      <input type="file" id="fileIn" style="display:none">
+      <div class="step"><h4>Step 1 — create your code, send it to the receiver</h4>
+        <textarea id="offerOut" readonly placeholder="Choose a file first…"></textarea>
+        <div class="row"><button class="btn" id="copyOffer">📋 Copy code</button></div>
+      </div>
+      <div class="step"><h4>Step 2 — paste their reply code</h4>
+        <textarea id="answerIn" placeholder="Paste the receiver's code here…"></textarea>
+        <div class="row"><button class="btn primary" id="connectSend">🔗 Connect &amp; send</button></div>
+      </div>
+    </div>
+
+    <div id="recvPane" style="display:none">
+      <div class="step"><h4>Step 1 — paste the sender's code</h4>
+        <textarea id="offerIn" placeholder="Paste the sender's code here…"></textarea>
+        <div class="row"><button class="btn primary" id="makeAnswer">Generate reply code</button></div>
+      </div>
+      <div class="step"><h4>Step 2 — send this reply code back</h4>
+        <textarea id="answerOut" readonly placeholder="Your reply code appears here…"></textarea>
+        <div class="row"><button class="btn" id="copyAnswer">📋 Copy code</button></div>
+      </div>
+    </div>
+
+    <div class="bar"><div id="prog"></div></div>
+    <div class="status" id="status"></div>
+    <div class="privacy">🔒 The file moves peer-to-peer; the codes only describe the connection. On strict networks a direct path may not exist (no relay server is used).</div>
+  </div>
+
+  <div class="ad-slot" id="adSlot"><!-- ad code goes here after network approval --></div>
+
+  <footer>
+    <div>More free tools:
+      <a href="https://tobyhattenburg-beep.github.io/free-tools-hub/">All tools</a>
+      <a href="https://tobyhattenburg-beep.github.io/pii-scrubber/">PII Scrubber</a>
+      <a href="https://tobyhattenburg-beep.github.io/audio-toolkit/">Audio Toolkit</a>
+      <a href="https://tobyhattenburg-beep.github.io/webhook-tester/">Webhook Tester</a>
+    </div>
+    <div class="disclosure">Some links on our tools may be affiliate links — they cost you nothing and support the free tools.</div>
+  </footer>
+</div>
+
+<script src="./drop-model.js"></script>
+<script>
+(function () {
+  'use strict';
+  var M = window.DropModel;
+  var pc = null, dc = null, file = null;
+  var RTC_CFG = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+
+  function status(msg) { document.getElementById('status').textContent = msg; }
+  function setProg(p) { document.getElementById('prog').style.width = p + '%'; }
+
+  // tabs
+  document.getElementById('tabSend').addEventListener('click', function () { switchTab(true); });
+  document.getElementById('tabRecv').addEventListener('click', function () { switchTab(false); });
+  function switchTab(send) {
+    document.getElementById('sendPane').style.display = send ? '' : 'none';
+    document.getElementById('recvPane').style.display = send ? 'none' : '';
+    document.getElementById('tabSend').classList.toggle('on', send);
+    document.getElementById('tabRecv').classList.toggle('on', !send);
+  }
+
+  function waitIce(pcx) {
+    return new Promise(function (res) {
+      if (pcx.iceGatheringState === 'complete') return res();
+      var t = setTimeout(res, 3000); // don't hang forever
+      pcx.addEventListener('icegatheringstatechange', function () {
+        if (pcx.iceGatheringState === 'complete') { clearTimeout(t); res(); }
+      });
+    });
+  }
+
+  // ---- SEND ----
+  document.getElementById('drop').addEventListener('click', function () { document.getElementById('fileIn').click(); });
+  document.getElementById('fileIn').addEventListener('change', function () {
+    file = this.files[0];
+    if (!file) return;
+    var d = document.getElementById('drop');
+    d.classList.add('loaded');
+    d.textContent = '📄 ' + file.name + ' (' + M.fmtBytes(file.size) + ')';
+    pc = new RTCPeerConnection(RTC_CFG);
+    dc = pc.createDataChannel('file');
+    dc.binaryType = 'arraybuffer';
+    dc.onopen = sendFile;
+    pc.createOffer().then(function (o) { return pc.setLocalDescription(o); })
+      .then(function () { return waitIce(pc); })
+      .then(function () {
+        document.getElementById('offerOut').value = M.encodeSignal('offer', pc.localDescription.sdp);
+        status('Code ready — send it to the receiving device.');
+      });
+  });
+
+  document.getElementById('connectSend').addEventListener('click', function () {
+    var dec = M.decodeSignal(document.getElementById('answerIn').value);
+    if (!dec || dec.kind !== 'answer') { alert('That doesn\'t look like a valid reply code.'); return; }
+    pc.setRemoteDescription({ type: 'answer', sdp: dec.sdp })
+      .then(function () { status('Connecting…'); })
+      .catch(function () { alert('Connection failed — regenerate codes and try again.'); });
+  });
+
+  function sendFile() {
+    status('Connected! Sending ' + file.name + '…');
+    dc.send(M.fileHeader(file.name, file.size, file.type));
+    var plan = M.chunkPlan(file.size);
+    var sent = 0;
+    var offset = 0;
+    var reader = new FileReader();
+    function next() {
+      if (offset >= file.size) { status('✅ Sent ' + file.name); setProg(100); return; }
+      reader.readAsArrayBuffer(file.slice(offset, offset + M.CHUNK));
+    }
+    reader.onload = function () {
+      var push = function () {
+        dc.send(reader.result);
+        offset += M.CHUNK;
+        sent++;
+        setProg(M.progressPct(sent, plan.chunks));
+        next();
+      };
+      if (dc.bufferedAmount > 4 * 1024 * 1024) setTimeout(push, 100);
+      else push();
+    };
+    next();
+  }
+
+  // ---- RECEIVE ----
+  document.getElementById('makeAnswer').addEventListener('click', function () {
+    var dec = M.decodeSignal(document.getElementById('offerIn').value);
+    if (!dec || dec.kind !== 'offer') { alert('That doesn\'t look like a valid sender code.'); return; }
+    pc = new RTCPeerConnection(RTC_CFG);
+    var incoming = null, chunks = [], got = 0, plan = null;
+    pc.ondatachannel = function (ev) {
+      var ch = ev.channel;
+      ch.binaryType = 'arraybuffer';
+      status('Connected — waiting for file…');
+      ch.onmessage = function (m) {
+        if (typeof m.data === 'string') {
+          incoming = M.parseHeader(m.data);
+          if (incoming) {
+            plan = M.chunkPlan(incoming.size);
+            status('Receiving ' + incoming.name + ' (' + M.fmtBytes(incoming.size) + ')…');
+          }
+          return;
+        }
+        chunks.push(m.data);
+        got++;
+        if (plan) setProg(M.progressPct(got, plan.chunks));
+        if (plan && got >= plan.chunks) {
+          var blob = new Blob(chunks, { type: incoming.type || 'application/octet-stream' });
+          var a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = incoming.name;
+          a.click();
+          URL.revokeObjectURL(a.href);
+          status('✅ Received ' + incoming.name);
+        }
+      };
+    };
+    pc.setRemoteDescription({ type: 'offer', sdp: dec.sdp })
+      .then(function () { return pc.createAnswer(); })
+      .then(function (ans) { return pc.setLocalDescription(ans); })
+      .then(function () { return waitIce(pc); })
+      .then(function () {
+        document.getElementById('answerOut').value = M.encodeSignal('answer', pc.localDescription.sdp);
+        status('Reply code ready — send it back to the sender.');
+      });
+  });
+
+  function copyBtn(btnId, srcId) {
+    document.getElementById(btnId).addEventListener('click', function () {
+      var v = document.getElementById(srcId).value;
+      if (!v) return;
+      navigator.clipboard.writeText(v).then(function () {
+        var b = document.getElementById(btnId);
+        var old = b.textContent;
+        b.textContent = '✅ Copied';
+        setTimeout(function () { b.textContent = old; }, 1200);
+      });
+    });
+  }
+  copyBtn('copyOffer', 'offerOut');
+  copyBtn('copyAnswer', 'answerOut');
+
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./sw.js');
+})();
+</script>
+</body>
+</html>
